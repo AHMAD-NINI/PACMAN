@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace DinoRunner
+{
+    class Game
+    {
+        // Screen settings
+        const int Width = 60;
+        const int GroundRow = 12;
+
+        // Dino state
+        int dinoX = 5;
+        double dinoY;          // 0 = on ground, increases upward
+        double velocityY;
+        const double Gravity = -22.0;
+        const double JumpVelocity = 9.5;
+        bool isJumping = false;
+
+        // Single obstacle type: a ground cactus that must be jumped over.
+        class Obstacle
+        {
+            public double X;
+        }
+        List<Obstacle> obstacles = new List<Obstacle>();
+
+        Random rng = new Random();
+        double gameSpeed = 18.0; // cells per second, increases over time
+        double spawnTimer = 0;
+        double nextSpawnIn = 1.5;
+        double elapsedTime = 0;
+        int score = 0;
+        bool gameOver = false;
+
+        const double RequiredClearance = 1.0; // how high the dino must be to clear the cactus
+
+        public void Run()
+        {
+            Console.CursorVisible = false;
+            Console.Title = "Dino Runner";
+
+            ShowIntro();
+
+            var lastTime = DateTime.Now;
+            const int frameDelayMs = 33; // ~30 FPS
+
+            while (!gameOver)
+            {
+                var now = DateTime.Now;
+                double dt = (now - lastTime).TotalSeconds;
+                lastTime = now;
+                if (dt > 0.1) dt = 0.1; // clamp to avoid big jumps if something stalls
+
+                HandleInput();
+                Update(dt);
+                Render();
+
+                Thread.Sleep(frameDelayMs);
+            }
+
+            ShowGameOver();
+        }
+
+        void ShowIntro()
+        {
+            Console.Clear();
+            Console.WriteLine("=========================================");
+            Console.WriteLine("            C# DINO RUNNER");
+            Console.WriteLine("=========================================");
+            Console.WriteLine();
+            Console.WriteLine("  Controls:");
+            Console.WriteLine("    SPACE / UP ARROW  -> Jump");
+            Console.WriteLine("    Q                 -> Quit");
+            Console.WriteLine();
+            Console.WriteLine("  Press any key to start...");
+            Console.ReadKey(true);
+        }
+
+        void HandleInput()
+        {
+            while (Console.KeyAvailable)
+            {
+                var key = Console.ReadKey(true).Key;
+
+                if (key == ConsoleKey.Q)
+                {
+                    gameOver = true;
+                    return;
+                }
+                else if ((key == ConsoleKey.Spacebar || key == ConsoleKey.UpArrow) && !isJumping)
+                {
+                    isJumping = true;
+                    velocityY = JumpVelocity;
+                }
+            }
+        }
+
+        void Update(double dt)
+        {
+            elapsedTime += dt;
+            score = (int)(elapsedTime * 10);
+
+            // Difficulty ramps up slowly over time, capped so it stays playable
+            gameSpeed = Math.Min(18.0 + elapsedTime * 0.8, 40.0);
+
+            // Dino vertical physics
+            if (isJumping)
+            {
+                dinoY += velocityY * dt;
+                velocityY += Gravity * dt;
+
+                if (dinoY <= 0)
+                {
+                    dinoY = 0;
+                    velocityY = 0;
+                    isJumping = false;
+                }
+            }
+
+            // Spawn obstacles
+            spawnTimer += dt;
+            if (spawnTimer >= nextSpawnIn)
+            {
+                spawnTimer = 0;
+                nextSpawnIn = 0.9 + rng.NextDouble() * 1.3; // randomized gap
+                obstacles.Add(new Obstacle { X = Width - 1 });
+            }
+
+            // Move obstacles left
+            for (int i = obstacles.Count - 1; i >= 0; i--)
+            {
+                obstacles[i].X -= gameSpeed * dt;
+                if (obstacles[i].X < -2)
+                {
+                    obstacles.RemoveAt(i);
+                }
+            }
+
+            CheckCollisions();
+        }
+
+        void CheckCollisions()
+        {
+            foreach (var obs in obstacles)
+            {
+                // Range check instead of exact equality so fast-moving obstacles
+                // can't skip past the dino's column without registering a hit.
+                if (obs.X < dinoX - 0.5 || obs.X > dinoX + 0.5) continue;
+
+                // Cactus sits on the ground - the only way to clear it is to jump over it.
+                if (dinoY < RequiredClearance)
+                {
+                    gameOver = true;
+                }
+            }
+        }
+
+        void Render()
+        {
+            Console.SetCursorPosition(0, 0);
+
+            char[,] buffer = new char[GroundRow + 2, Width];
+            for (int r = 0; r < GroundRow + 2; r++)
+                for (int c = 0; c < Width; c++)
+                    buffer[r, c] = ' ';
+
+            // Ground line
+            for (int c = 0; c < Width; c++)
+                buffer[GroundRow, c] = '_';
+
+            // Draw dino
+            int dinoScreenRow = GroundRow - 1 - (int)Math.Round(dinoY);
+            if (dinoScreenRow < 0) dinoScreenRow = 0;
+            if (dinoScreenRow > GroundRow - 1) dinoScreenRow = GroundRow - 1;
+
+            char dinoChar = isJumping ? 'o' : 'D';
+            if (dinoX >= 0 && dinoX < Width)
+                buffer[dinoScreenRow, dinoX] = dinoChar;
+
+            // Draw obstacles
+            foreach (var obs in obstacles)
+            {
+                int x = (int)Math.Round(obs.X);
+                if (x < 0 || x >= Width) continue;
+                buffer[GroundRow - 1, x] = '|';
+            }
+
+            // Build output string for the play area
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("=========================================");
+            sb.AppendLine($" Score: {score}   Speed: {gameSpeed:F1}    (Q to quit) ");
+            sb.AppendLine("=========================================");
+
+            for (int r = 0; r < GroundRow + 1; r++)
+            {
+                for (int c = 0; c < Width; c++)
+                    sb.Append(buffer[r, c]);
+                sb.AppendLine();
+            }
+            sb.AppendLine("=========================================");
+
+            Console.Write(sb.ToString());
+        }
+
+        void ShowGameOver()
+        {
+            Console.Clear();
+            Console.WriteLine("=========================================");
+            Console.WriteLine("               GAME OVER");
+            Console.WriteLine("=========================================");
+            Console.WriteLine();
+            Console.WriteLine($"   Final Score: {score}");
+            Console.WriteLine();
+            Console.WriteLine("   Thanks for playing!");
+            Console.WriteLine("=========================================");
+        }
+    }
+
+    class Program
+    {
+        static void Main(string[] args)
+        {
+            var game = new Game();
+            game.Run();
+        }
+    }
+}
